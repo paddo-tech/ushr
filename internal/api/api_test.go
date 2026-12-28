@@ -929,6 +929,29 @@ func TestMetricsAuth(t *testing.T) {
 	}
 }
 
+func TestClientIPHeader(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/cli/session", nil)
+	r.RemoteAddr = "10.0.0.1:5000"
+	r.Header.Set("Fly-Client-IP", "203.0.113.5")
+	r.Header.Set("CF-Connecting-IP", "198.51.100.7")
+
+	s := NewServer(0, "secret", memLedger(t), nil)
+	if got := s.limiterIP(r); got != "203.0.113.5" {
+		t.Errorf("default header: limiterIP = %q", got)
+	}
+	s.WithClientIPHeader("CF-Connecting-IP")
+	if got := s.limiterIP(r); got != "198.51.100.7" {
+		t.Errorf("configured header: limiterIP = %q", got)
+	}
+	if got := s.clientIP(r); got != "198.51.100.7" {
+		t.Errorf("configured header: clientIP = %q", got)
+	}
+	r.Header.Del("CF-Connecting-IP")
+	if got := s.limiterIP(r); got != "10.0.0.1" {
+		t.Errorf("a caller-set Fly-Client-IP was trusted: limiterIP = %q", got)
+	}
+}
+
 func TestSweepCountsLostAgents(t *testing.T) {
 	led := memLedger(t)
 	s := NewServer(0, "", led, nil)

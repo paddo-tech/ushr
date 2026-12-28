@@ -68,6 +68,10 @@ type Server struct {
 
 	metrics *metrics.Controller
 
+	// Only a header that the trusted edge overwrites is safe here: any other
+	// value lets a caller choose its own rate-limit bucket.
+	clientIPHeader string
+
 	mu       sync.Mutex
 	lastSeen map[string]time.Time
 	reported map[string][]string // job keys in each live agent's latest poll
@@ -78,6 +82,12 @@ type Server struct {
 // serving; the default is telemetry.Noop.
 func (s *Server) WithTelemetry(t telemetry.Recorder) {
 	s.telemetry = t
+}
+
+// WithClientIPHeader names the header in which the edge proxy reports the
+// requester's address. The default is Fly-Client-IP.
+func (s *Server) WithClientIPHeader(name string) {
+	s.clientIPHeader = name
 }
 
 // NewServer wires the dependencies. boostPerMinute is the priority aging rate.
@@ -97,6 +107,7 @@ func NewServer(boostPerMinute int, token string, led dispatch.Store, enr enroll.
 		telemetry:      telemetry.Noop{},
 		sessionLimiter: newIPLimiter(10, time.Minute),
 		fetchLimiter:   newIPLimiter(120, time.Minute),
+		clientIPHeader: "Fly-Client-IP",
 		lastSeen:       make(map[string]time.Time),
 		reported:       make(map[string][]string),
 		now:            time.Now,
@@ -179,7 +190,7 @@ func (s *Server) metricsAllowed(r *http.Request) bool {
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
 	}
-	for _, h := range []string{"X-Forwarded-For", "Forwarded", "Fly-Client-IP"} {
+	for _, h := range []string{"X-Forwarded-For", "Forwarded", s.clientIPHeader} {
 		if r.Header.Get(h) != "" {
 			return false
 		}
@@ -263,7 +274,7 @@ func (s *Server) handleCLISessionCreate(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "enrollment not enabled", http.StatusNotFound)
 		return
 	}
-	if !s.sessionLimiter.allow(limiterIP(r)) {
+	if !s.sessionLimiter.allow(s.limiterIP(r)) {
 		http.Error(w, "too many requests", http.StatusTooManyRequests)
 		return
 	}
@@ -283,7 +294,7 @@ func (s *Server) handleCLISessionCreate(w http.ResponseWriter, r *http.Request) 
 	meta := enroll.SessionMeta{
 		AgentName:   clip(req.AgentName, 64),
 		UserCode:    clip(req.UserCode, 16),
-		RequesterIP: clientIP(r),
+		RequesterIP: s.clientIP(r),
 		PublicKey:   clip(req.PublicKey, 64),
 	}
 	if err := s.enroll.CreateSession(req.SessionID, req.Challenge, meta); err != nil {
@@ -303,7 +314,7 @@ func clip(s string, n int) string {
 
 // clientIP is the requester's address for display on the approval page. The
 // client controls any X-Forwarded-For prefix it sends, so only proxy-appended
-// values count: Fly-Client-IP (set by the Fly edge), else the LAST forwarded
+// values count: clientIPHeader (set by the edge), else the LAST forwarded
 // hop, else the socket address. Leftmost-XFF here would let an enrolling
 // machine forge the exact recognition signal the page exists to show. The
 // last-hop fallback is only trustworthy when a trusted proxy appends the
@@ -312,8 +323,8 @@ func clip(s string, n int) string {
 // never reads X-Forwarded-For: the client controls that header, and a spoofed
 // value per request would mint a fresh bucket each time — bypassing the limit
 // and growing the counts map at will.
-func limiterIP(r *http.Request) string {
-	if ip := r.Header.Get("Fly-Client-IP"); ip != "" {
+func (s *Server) limiterIP(r *http.Request) string {
+	if ip := r.Header.Get(s.clientIPHeader); ip != "" {
 		return ip
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -323,8 +334,8 @@ func limiterIP(r *http.Request) string {
 	return host
 }
 
-func clientIP(r *http.Request) string {
-	if ip := r.Header.Get("Fly-Client-IP"); ip != "" {
+func (s *Server) clientIP(r *http.Request) string {
+	if ip := r.Header.Get(s.clientIPHeader); ip != "" {
 		return ip
 	}
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
@@ -343,7 +354,7 @@ func (s *Server) handleCLISessionFetch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "enrollment not enabled", http.StatusNotFound)
 		return
 	}
-	if !s.fetchLimiter.allow(limiterIP(r)) {
+	if !s.fetchLimiter.allow(s.limiterIP(r)) {
 		http.Error(w, "too many requests", http.StatusTooManyRequests)
 		return
 	}

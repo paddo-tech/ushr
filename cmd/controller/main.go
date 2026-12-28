@@ -70,6 +70,9 @@ func run(configPath string) error {
 
 	srv := api.NewServer(cfg.Policy.Aging.BoostPerMinute, cfg.Token, store, enr)
 	srv.WithTelemetry(rec)
+	if cfg.ClientIPHeader != "" {
+		srv.WithClientIPHeader(cfg.ClientIPHeader)
+	}
 	// Hosted reads the workspace policy table; OSS reads controller config.
 	if pol, ok := enr.(api.PriorityPolicy); ok {
 		srv.WithPriorities(pol)

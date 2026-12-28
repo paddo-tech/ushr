@@ -5,6 +5,10 @@ The history in this repository starts at v0.2.4.
 
 ## Unreleased
 
+- The controller takes `client_ip_header` (or `USHR_CLIENT_IP_HEADER`): the
+  header in which your edge proxy reports the requester's address. The login
+  rate limit and the approval page use it. The default stays `Fly-Client-IP`.
+
 ## v0.2.18 — 2026-11-13
 
 - The docker driver takes a `devices` list and passes each entry to the runner
