@@ -1,7 +1,7 @@
 # Deploy the control plane to Fly (cp.ushr.io)
 
 The hosted, **keyless** control plane: it schedules on agent-reported metadata
-and never holds a GitHub key. Always-on in `iad`, Neon-backed dispatch store.
+and never holds a GitHub key. Always-on in `iad`, Postgres-backed dispatch store.
 
 ## One-time
 
@@ -10,10 +10,10 @@ fly auth login
 fly apps create ushr-cp2                      # or edit `app` in fly.toml
 
 # Secrets (not baked into the image):
-fly secrets set USHR_DISPATCH_DSN="postgres://…neon…/ushr?sslmode=require" -a ushr-cp2
+fly secrets set USHR_DISPATCH_DSN="postgres://…/ushr?sslmode=require" -a ushr-cp2
 ```
 
-The Neon DSN enables per-agent **enrollment**, which satisfies the non-loopback
+The DSN enables per-agent **enrollment**, which satisfies the non-loopback
 auth requirement — so leave `USHR_TOKEN` **unset** here. Do not set a static
 token alongside enrollment: it is an unscoped cross-tenant master key, and the
 control plane refuses to start with both (see `RequireScopedAuth`). Agents
@@ -25,8 +25,19 @@ authenticate by running `ushr login`, not a shared token.
 fly deploy -c deploy/fly/fly.toml --dockerfile deploy/fly/Dockerfile
 ```
 
-Health: `https://ushr-cp2.fly.dev/healthz` → 200. Point DNS `cp.ushr.io` at the
-app (`fly certs add cp.ushr.io`).
+The app has no public IP. Give it a private one, and route `cp.ushr.io` in a
+Cloudflare Tunnel to `http://ushr-cp2.flycast`:
+
+```bash
+fly ips allocate-v6 --private -a ushr-cp2
+fly secrets set TUNNEL_TOKEN=… -a ushr-cp2-tunnel
+fly deploy -c deploy/fly/tunnel.toml
+```
+
+`USHR_CLIENT_IP_HEADER` is `CF-Connecting-IP` because Cloudflare sets it on each
+request. Behind a different proxy, name the header that proxy sets.
+
+Health: `https://cp.ushr.io/healthz` → 200.
 
 ## Roll back past the `started` dispatch state
 
@@ -45,7 +56,7 @@ older controller's start.
    fly machine list -a ushr-cp2      # must list no started machine
    ```
 
-2. Run the cleanup against the Neon database:
+2. Run the cleanup against the database:
 
    ```sql
    BEGIN;

@@ -44,6 +44,9 @@ type Controller struct {
 	Version string `yaml:"version"`
 	Listen  string `yaml:"listen"`
 	Token   string `yaml:"token"`
+	// ClientIPHeader is the header in which the edge proxy reports the
+	// requester's address. Empty means Fly-Client-IP.
+	ClientIPHeader string `yaml:"client_ip_header"`
 	// Orgs is read only by the local `ushr cost` report, which queries GitHub
 	// directly; the keyless control plane schedules on agent-reported metadata
 	// and needs no org config of its own.
@@ -223,6 +226,9 @@ func LoadController(path string) (*Controller, error) {
 	}
 	if v := os.Getenv("USHR_TOKEN"); v != "" {
 		c.Token = v
+	}
+	if v := os.Getenv("USHR_CLIENT_IP_HEADER"); v != "" {
+		c.ClientIPHeader = v
 	}
 	if v := os.Getenv("USHR_DISPATCH_DSN"); v != "" {
 		c.DispatchDSN = v

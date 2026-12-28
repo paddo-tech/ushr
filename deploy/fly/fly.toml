@@ -1,5 +1,6 @@
 # Hosted control plane (cp.ushr.io). Always-on: agents hold long-polls, so the
-# machine must not scale to zero. Colocated with Neon in iad.
+# machine must not scale to zero. Colocated with Postgres in iad. The app has no
+# public IP: a Cloudflare Tunnel (tunnel.toml) is the only way in.
 app = "ushr-cp2"
 primary_region = "iad"
 # Deploy from the repo root so the build context includes go.mod:
@@ -7,10 +8,12 @@ primary_region = "iad"
 
 [env]
   USHR_LISTEN = "0.0.0.0:8080"
+  USHR_CLIENT_IP_HEADER = "CF-Connecting-IP"
 
 [http_service]
   internal_port = 8080
-  force_https = true
+  # The tunnel calls plain HTTP over the private network; Cloudflare terminates TLS.
+  force_https = false
   auto_stop_machines = false
   auto_start_machines = true
   min_machines_running = 1
